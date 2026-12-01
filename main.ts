@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 // Total node budget for the whole set, split across the cubes (work, not time, so both runs match).
-const TOTAL_NODES = Number(process.env.SOLVER_NODES ?? 0) || 280_000_000;
+const TOTAL_NODES = Number(process.env.SOLVER_NODES ?? 0) || 300_000_000;
 
 // ---------------------------------------------------------------- cubie model
 // Faces U R F D L B; move m = face*3 + power (0 quarter, 1 half, 2 counter-quarter).
@@ -259,27 +259,53 @@ function conjMoveMap(R) {
 
 // Phase 1 on q*C for pre-move sequences q (solution p1 p2 q): the G1 stretch may sit inside the solution, not only at its end.
 const S3i = inv(S3), S3b = mul(S3, S3), S3bi = inv(S3b);
-function preRec(cq, c1, c2, tw, fl, sl, k, lastM, L1) {
-  const depth1 = L1 - k;
-  const t1 = getTwist(c1), f1 = getFlip(c1), s1 = getSlice(c1), t2 = getTwist(c2), f2 = getFlip(c2), s2 = getSlice(c2);
-  if (Math.max(hBig(t1, f1, s1), hBig(t2, f2, s2)) > best - 1 - k) return;
+// Pre-move cubes in flat buffers: slot (k, axis) holds axis's view of q*C after k pre-moves, as
+// cp[0..7] co[8..15] ep[16..27] eo[28..39]; PC holds its twist, flip and slice.
+const PB = new Int8Array(42 * 3 * 40), PC = new Int32Array(42 * 3 * 3), MV = new Int8Array(18 * 40);
+for (let m = 0; m < 18; m++) { const x = MOVES[m]; for (let i = 0; i < 8; i++) { MV[m * 40 + i] = x.cp[i]; MV[m * 40 + 8 + i] = x.co[i]; } for (let i = 0; i < 12; i++) { MV[m * 40 + 16 + i] = x.ep[i]; MV[m * 40 + 28 + i] = x.eo[i]; } }
+const BN = new Int32Array(12 * 5); for (let i = 0; i < 12; i++) for (let k = 0; k <= 4; k++) BN[i * 5 + k] = binom[i][k];
+function putCube(slot, c) {
+  const o = slot * 40;
+  for (let i = 0; i < 8; i++) { PB[o + i] = c.cp[i]; PB[o + 8 + i] = c.co[i]; }
+  for (let i = 0; i < 12; i++) { PB[o + 16 + i] = c.ep[i]; PB[o + 28 + i] = c.eo[i]; }
+  PC[slot * 3] = getTwist(c); PC[slot * 3 + 1] = getFlip(c); PC[slot * 3 + 2] = getSlice(c);
+}
+// slot dst = move m times slot src, with its coordinates
+function mulLeft(m, src, dst) {
+  const s = src * 40, t = dst * 40, a = m * 40;
+  let tw = 0;
+  for (let i = 0; i < 8; i++) { const c = PB[s + i]; PB[t + i] = MV[a + c]; let o = MV[a + 8 + c] + PB[s + 8 + i]; if (o >= 3) o -= 3; PB[t + 8 + i] = o; if (i < 7) tw = tw * 3 + o; }
+  let fl = 0, sl = 0, kk = 0;
+  for (let i = 0; i < 12; i++) { const e = PB[s + 16 + i], e2 = MV[a + 16 + e]; PB[t + 16 + i] = e2; const o = MV[a + 28 + e] ^ PB[s + 28 + i]; PB[t + 28 + i] = o; if (i < 11) fl = fl * 2 + o; if (e2 >= 8) { kk++; sl += BN[i * 5 + kk]; } }
+  PC[dst * 3] = tw; PC[dst * 3 + 1] = fl; PC[dst * 3 + 2] = sl;
+}
+const pcp = new Int8Array(8);
+function preRec(k, lastM, L1) {
+  const depth1 = L1 - k, s0 = k * 3, b0 = s0 * 3;
+  const tw = PC[b0], fl = PC[b0 + 1], sl = PC[b0 + 2];
+  const t1 = PC[b0 + 3], f1 = PC[b0 + 4], s1 = PC[b0 + 5], t2 = PC[b0 + 6], f2 = PC[b0 + 7], s2 = PC[b0 + 8];
+  if (k > 0 && (hBig(t1, f1, s1) > best - 1 - k || hBig(t2, f2, s2) > best - 1 - k)) return;
   if (k === 0 || !isP2[lastM]) {
-    preLen = k; viewStartEdges = cq.ep;
-    const cp = getCP(cq);
+    preLen = k; viewStartEdges = PB.subarray(s0 * 40 + 16, s0 * 40 + 28);
+    for (let i = 0; i < 8; i++) pcp[i] = PB[s0 * 40 + i];
+    const cp = rankN(pcp, 8);
     if (depth1 === 0) { if (tw === 0 && fl === 0 && sl === SOLVED_SLICE) leaf(0, cp, 6); }
     else phase1(tw, fl, sl, t1, f1, s1, t2, f2, s2, cp, depth1, 6, 0);
     if (aborted) return;
   }
   if (k >= MAXPRE || depth1 - 1 < MINP1) return;
   const lastOnly = k + 1 >= MAXPRE || depth1 - 2 < MINP1;
+  const n0 = s0 + 3, lim = depth1 - 1;
   for (let m = 0; m < 18; m++) {
     if (lastM >= 0 && !canAfter[((m / 3) | 0) * 6 + ((lastM / 3) | 0)]) continue;
     if (lastOnly && isP2[m]) continue;
     nodes += PRECOST;
-    const ch = mul(MOVES[m], cq), T = getTwist(ch), F = getFlip(ch), S = getSlice(ch);
-    if (pTS[T * N_SLICE + S] > depth1 - 1 || pFS[F * N_SLICE + S] > depth1 - 1 || hBig(T, F, S) > depth1 - 1) continue;
+    mulLeft(m, s0, n0);
+    const T = PC[n0 * 3], F = PC[n0 * 3 + 1], S = PC[n0 * 3 + 2];
+    if (pTS[T * N_SLICE + S] > lim || pFS[F * N_SLICE + S] > lim || hBig(T, F, S) > lim) continue;
+    mulLeft(AX1[m], s0 + 1, n0 + 1); mulLeft(AX2[m], s0 + 2, n0 + 2);
     preMv[k] = m;
-    preRec(ch, mul(MOVES[AX1[m]], c1), mul(MOVES[AX2[m]], c2), T, F, S, k + 1, m, L1);
+    preRec(k + 1, m, L1);
     if (aborted || nodes > nodeLimit) { aborted = true; return; }
   }
 }
@@ -317,7 +343,7 @@ function solveCube(c0, budget) {
     for (const v of views) {
       curView = v; v.found = false;
       { const q = v.cube, tw = getTwist(q), fl = getFlip(q), sl = getSlice(q);
-        if (Math.max(pTS[tw * N_SLICE + sl], pFS[fl * N_SLICE + sl], hBig(tw, fl, sl)) <= d1) preRec(q, mul(mul(S3, q), S3i), mul(mul(S3b, q), S3bi), tw, fl, sl, 0, -1, d1); }
+        if (Math.max(pTS[tw * N_SLICE + sl], pFS[fl * N_SLICE + sl], hBig(tw, fl, sl)) <= d1) { putCube(0, q); putCube(1, mul(mul(S3, q), S3i)); putCube(2, mul(mul(S3b, q), S3bi)); preRec(0, -1, d1); } }
       if (v.found && process.env.SOLVER_VERBOSE) process.stderr.write(`  found ${best} at ${nodes} d1=${d1} pre=${preLen}
 `);
       if (v.found) { bestView = v; answer = result(); }
