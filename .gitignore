@@ -1,3 +1,10 @@
 out/
 tmp-eval/
 probe.ts
+exp.ts
+exp2.ts
+exp3.ts
+tmp-*
+exp4.ts
+exp5.ts
+exp6.ts

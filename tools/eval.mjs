@@ -1,6 +1,6 @@
 // Local evaluation: draws random scrambles the way the contest's generator does (16-18 face turns, no cancelling
 // neighbours), runs main.ts on them in sets of 10, and scores each answer as the checker does.
-// Usage: node tools/eval.mjs <sets> <seed> [extra env as KEY=VALUE ...]
+// Usage: node tools/eval.mjs <sets> <seed> [extra env as KEY=VALUE ...]   (SOLVER_FILE picks another solver file, EVAL_DIR the work directory)
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -49,7 +49,7 @@ const solved = (c) => c.cp.every((v, i) => v === i) && c.co.every((v) => v === 0
 let total = 0, count = 0, lenSum = 0, parGap = 0;
 const hist = {};
 for (let s = 0; s < sets; s++) {
-  const dir = join(root, 'tmp-eval');
+  const dir = join(root, process.env.EVAL_DIR ?? 'tmp-eval');
   rmSync(dir, { recursive: true, force: true });
   const cubes = [];
   for (let k = 1; k <= 10; k++) {
@@ -62,7 +62,7 @@ for (let s = 0; s < sets; s++) {
     cubes.push({ id, c, L, par: L - 2 });
   }
   const t0 = process.hrtime.bigint();
-  execFileSync('node', ['--no-warnings', join(root, 'main.ts')], { env: { ...process.env, ...extraEnv, MAKEFUN_INPUT_DIR: join(dir, 'in'), MAKEFUN_OUTPUT_DIR: join(dir, 'out') }, stdio: ['ignore', 'ignore', 'inherit'] });
+  execFileSync('node', ['--no-warnings', join(root, process.env.SOLVER_FILE ?? 'main.ts')], { env: { ...process.env, ...extraEnv, MAKEFUN_INPUT_DIR: join(dir, 'in'), MAKEFUN_OUTPUT_DIR: join(dir, 'out') }, stdio: ['ignore', 'ignore', 'inherit'] });
   const secs = Number(process.hrtime.bigint() - t0) / 1e9;
   let setScore = 0;
   for (const q of cubes) {
@@ -70,6 +70,7 @@ for (let s = 0; s < sets; s++) {
     const toks = txt.split(/\s+/).filter(Boolean);
     let c = q.c; for (const t of toks) c = turn(c, N.indexOf(t[0]) * 3 + (t.length === 1 ? 0 : t[1] === '2' ? 1 : 2));
     const pts = solved(c) ? 200 + 800 * Math.min(1, q.par / toks.length) ** 2 : 0;
+    if (process.env.EVAL_LOG) console.error(`${q.id} L=${q.L} len=${toks.length} ${facelets(q.c)}`);
     setScore += pts; lenSum += toks.length; parGap += toks.length - q.L; count++;
     const key = `${toks.length - q.L}`; hist[key] = (hist[key] ?? 0) + 1;
   }

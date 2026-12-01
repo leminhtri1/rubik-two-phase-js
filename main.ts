@@ -1,5 +1,6 @@
 // Rubik's cube solver: Kociemba's two-phase algorithm, searched past the first solution for shorter ones,
-// on six views of each cube (three rotations about the URF-DBL diagonal, each also inverted).
+// on six views of each cube (three rotations about the URF-DBL diagonal, each also inverted), with pre-moves
+// (as in Chen Shuang's min2phase) so that the phase-2 stretch of a solution may sit anywhere in it, not only at its end.
 // Deterministic: every search stops on a node count, never on the clock.
 // Usage: node main.ts   (reads /input/<id>/cube.txt, writes /output/<id>/solution.txt)
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -8,9 +9,7 @@ import { join } from 'node:path';
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 // Total node budget for the whole set, split across the cubes (work, not time, so both runs match).
-// Optional cap (off by default): once any solution is in hand, search only for ones of at most CAP moves.
-const CAP = Number(process.env.SOLVER_CAP ?? 99);
-const TOTAL_NODES = Number(process.env.SOLVER_NODES ?? 0) || 250_000_000;
+const TOTAL_NODES = Number(process.env.SOLVER_NODES ?? 0) || 280_000_000;
 
 // ---------------------------------------------------------------- cubie model
 // Faces U R F D L B; move m = face*3 + power (0 quarter, 1 half, 2 counter-quarter).
@@ -150,12 +149,11 @@ function bfs(size, start, moves, next) {
 }
 const ALL = [...Array(18).keys()];
 let SOLVED_SLICE = 0;
-let pTS, pFS, pTF, pCS, pES;
+let pTS, pFS, pCS, pES;
 function buildPrune() {
   SOLVED_SLICE = getSlice(ident());
   pTS = bfs(N_TWIST * N_SLICE, SOLVED_SLICE, ALL, (i, m) => twistMove[((i / N_SLICE) | 0) * NM + m] * N_SLICE + sliceMove[(i % N_SLICE) * NM + m]);
   pFS = bfs(N_FLIP * N_SLICE, SOLVED_SLICE, ALL, (i, m) => flipMove[((i / N_SLICE) | 0) * NM + m] * N_SLICE + sliceMove[(i % N_SLICE) * NM + m]);
-  pTF = bfs(N_TWIST * N_FLIP, 0, ALL, (i, m) => twistMove[(i >> 11) * NM + m] * N_FLIP + flipMove[(i & 2047) * NM + m]);
   pCS = bfs(N_PERM8 * N_SP, 0, P2MOVES, (i, m) => cpMove[((i / N_SP) | 0) * NM + m] * N_SP + spMove[(i % N_SP) * NM + m]);
   pES = bfs(N_PERM8 * N_SP, 0, P2MOVES, (i, m) => epMove[((i / N_SP) | 0) * NM + m] * N_SP + spMove[(i % N_SP) * NM + m]);
   cpDist = bfs(N_PERM8, 0, ALL, (i, m) => cpMove[i * NM + m]);
@@ -167,6 +165,8 @@ const canAfter = new Uint8Array(7 * 6);
 for (let l = 0; l < 7; l++) for (let f = 0; f < 6; f++) canAfter[l * 6 + f] = l === 6 ? 1 : (f !== l && f !== l + 3) ? 1 : 0;
 
 let nodes = 0, nodeLimit = 0, aborted = false;
+let preLen = 0; const preMv = new Int8Array(40);
+const MINP1 = Number(process.env.SOLVER_MINP1 ?? 5), MAXPRE = Number(process.env.SOLVER_MAXPRE ?? 20), PRECOST = Number(process.env.SOLVER_PRECOST ?? 5);
 let best = 99, bestMoves = null; // in view coordinates; converted by caller
 const path1 = new Int8Array(32), path2 = new Int8Array(32);
 let curView = null, viewStartEdges = null, viewCP = 0;
@@ -189,7 +189,7 @@ function phase2(cp, ep, sp, togo, last, d2) {
 const epA = new Int8Array(12), epB = new Int8Array(12), e8buf = new Int8Array(8), spbuf = new Int8Array(4);
 function rankN(p, n) { let r = 0; for (let i = 0; i < n; i++) { let s = 0; const v = p[i]; for (let j = i + 1; j < n; j++) if (p[j] < v) s++; r += s * FACT[n - 1 - i]; } return r; }
 function leaf(d1, cp, last) {
-  const maxLen = Math.min(best - 1 - d1, 18);
+  const maxLen = Math.min(best - 1 - d1 - preLen, 18);
   if (maxLen < 0) return;
   // edges: apply the phase-1 path to the view's starting edges
   let ep = epA, q = epB;
@@ -202,8 +202,8 @@ function leaf(d1, cp, last) {
   if (h > maxLen) return;
   for (let d2 = h; d2 <= maxLen; d2++) {
     if (phase2(cp, e8, sp, d2, last, 0)) {
-      best = d1 + d2;
-      bestMoves = [...path1.slice(0, d1), ...path2.slice(0, d2)];
+      best = d1 + d2 + preLen;
+      bestMoves = [...path1.slice(0, d1), ...path2.slice(0, d2), ...[...preMv.slice(0, preLen)].reverse()];
       curView.found = true;
       return;
     }
@@ -217,7 +217,7 @@ function phase1(tw, fl, sl, t1, f1, s1, t2, f2, s2, cp, togo, last, d) {
     return;
   }
   const tg = togo - 1;
-  const rem = best - 2 - d; // moves left for a solution shorter than best, after this move
+  const rem = best - 2 - d - preLen; // moves left for a solution shorter than best, after this move
   const tight = rem < MAXH;
   for (let m = 0; m < 18; m++) {
     const f = (m / 3) | 0;
@@ -257,6 +257,33 @@ function conjMoveMap(R) {
   return map;
 }
 
+// Phase 1 on q*C for pre-move sequences q (solution p1 p2 q): the G1 stretch may sit inside the solution, not only at its end.
+const S3i = inv(S3), S3b = mul(S3, S3), S3bi = inv(S3b);
+function preRec(cq, c1, c2, tw, fl, sl, k, lastM, L1) {
+  const depth1 = L1 - k;
+  const t1 = getTwist(c1), f1 = getFlip(c1), s1 = getSlice(c1), t2 = getTwist(c2), f2 = getFlip(c2), s2 = getSlice(c2);
+  if (Math.max(hBig(t1, f1, s1), hBig(t2, f2, s2)) > best - 1 - k) return;
+  if (k === 0 || !isP2[lastM]) {
+    preLen = k; viewStartEdges = cq.ep;
+    const cp = getCP(cq);
+    if (depth1 === 0) { if (tw === 0 && fl === 0 && sl === SOLVED_SLICE) leaf(0, cp, 6); }
+    else phase1(tw, fl, sl, t1, f1, s1, t2, f2, s2, cp, depth1, 6, 0);
+    if (aborted) return;
+  }
+  if (k >= MAXPRE || depth1 - 1 < MINP1) return;
+  const lastOnly = k + 1 >= MAXPRE || depth1 - 2 < MINP1;
+  for (let m = 0; m < 18; m++) {
+    if (lastM >= 0 && !canAfter[((m / 3) | 0) * 6 + ((lastM / 3) | 0)]) continue;
+    if (lastOnly && isP2[m]) continue;
+    nodes += PRECOST;
+    const ch = mul(MOVES[m], cq), T = getTwist(ch), F = getFlip(ch), S = getSlice(ch);
+    if (pTS[T * N_SLICE + S] > depth1 - 1 || pFS[F * N_SLICE + S] > depth1 - 1 || hBig(T, F, S) > depth1 - 1) continue;
+    preMv[k] = m;
+    preRec(ch, mul(MOVES[AX1[m]], c1), mul(MOVES[AX2[m]], c2), T, F, S, k + 1, m, L1);
+    if (aborted || nodes > nodeLimit) { aborted = true; return; }
+  }
+}
+
 function solveCube(c0, budget) {
   // Build views
   const views = [];
@@ -289,13 +316,11 @@ function solveCube(c0, budget) {
   for (let d1 = 0; d1 < best && !aborted; d1++) {
     for (const v of views) {
       curView = v; v.found = false;
-      viewStartEdges = v.cube.ep;
-      const tw = getTwist(v.cube), fl = getFlip(v.cube), sl = getSlice(v.cube), cp = getCP(v.cube);
-      const v1 = mul(mul(S3, v.cube), inv(S3)), S3b = mul(S3, S3), v2 = mul(mul(S3b, v.cube), inv(S3b));
-      if (Math.max(pTS[tw * N_SLICE + sl], pFS[fl * N_SLICE + sl], pTF[tw * N_FLIP + fl]) > d1) continue;
-      if (d1 === 0) { if (tw === 0 && fl === 0 && sl === SOLVED_SLICE) leaf(0, cp, 6); }
-      else phase1(tw, fl, sl, getTwist(v1), getFlip(v1), getSlice(v1), getTwist(v2), getFlip(v2), getSlice(v2), cp, d1, 6, 0);
-      if (v.found) { bestView = v; answer = result(); if (best > CAP + 1) best = CAP + 1; }
+      { const q = v.cube, tw = getTwist(q), fl = getFlip(q), sl = getSlice(q);
+        if (Math.max(pTS[tw * N_SLICE + sl], pFS[fl * N_SLICE + sl], hBig(tw, fl, sl)) <= d1) preRec(q, mul(mul(S3, q), S3i), mul(mul(S3b, q), S3bi), tw, fl, sl, 0, -1, d1); }
+      if (v.found && process.env.SOLVER_VERBOSE) process.stderr.write(`  found ${best} at ${nodes} d1=${d1} pre=${preLen}
+`);
+      if (v.found) { bestView = v; answer = result(); }
       if (aborted) break;
     }
   }
@@ -315,13 +340,12 @@ const AX = [];
 }
 const AX1 = AX[1], AX2 = AX[2];
 let cpDist;
-function hAxis(t, f, s) { const a = pTS[t * N_SLICE + s], b = pFS[f * N_SLICE + s], c = pTF[t * N_FLIP + f]; return a > b ? (a > c ? a : c) : (b > c ? b : c); }
 
 // ---------------------------------------------------------------- the full phase-1 table
 // Phase-1 distance of (flip, slice, twist), with (flip, slice) reduced by the 16 symmetries that keep the U-D axis:
-// exact up to BIG_DEPTH, BIG_DEPTH+1 for every state further away.
-const BIG_DEPTH = Number(process.env.SOLVER_BIG_DEPTH ?? 8);
+// exact up to BIGD, BIGD+1 for every state further away.
 const N_FS = N_SLICE * N_FLIP;
+const BIGD = Number(process.env.SOLVER_BIGD ?? 8);
 let fsClass, twConj, big, nClasses = 0;
 // Facelet geometry: sticker centres (x, y, z), each coordinate in {-2, 0, 2}, the face's own axis at +-3.
 function stickerPos(face, r, c) {
@@ -401,38 +425,40 @@ function buildBig() {
     stab.push(st);
   }
   nClasses = repFs.length;
-  // breadth-first search from the solved state, frontier by frontier
-  big = new Uint8Array(nClasses * N_TWIST).fill(255);
-  let frontier = new Uint32Array(1 << 16), fn = 0;
-  let next = new Uint32Array(1 << 16), nn = 0;
-  let keep = true, depth = 0;
-  const push = (j) => {
-    if (big[j] !== 255) return;
-    big[j] = depth;
-    if (!keep) return;
-    if (nn >= next.length) { const g = new Uint32Array(next.length * 2); g.set(next); next = g; }
-    next[nn++] = j;
-  };
-  const start = (fsClass[SOLVED_SLICE * N_FLIP] >> 4) * N_TWIST;
-  big[start] = 0; frontier[0] = start; fn = 1;
-  for (let d = 0; d < BIG_DEPTH; d++) {
-    depth = d + 1; keep = depth < BIG_DEPTH; nn = 0;
-    for (let q = 0; q < fn; q++) {
-      const j = frontier[q]; const c = (j / N_TWIST) | 0, tw = j - c * N_TWIST;
-      const fs = repFs[c], sl = (fs / N_FLIP) | 0, fl = fs - sl * N_FLIP;
-      for (let m = 0; m < 18; m++) {
-        const fs2 = sliceMove[sl * NM + m] * N_FLIP + flipMove[fl * NM + m];
-        const cs = fsClass[fs2], c2 = cs >> 4;
-        const tw3 = twConj[(cs & 15) * N_TWIST + twistMove[tw * NM + m]];
-        const base = c2 * N_TWIST;
-        push(base + tw3);
-        const st = stab[c2];
-        for (let u = 0; u < st.length; u++) push(base + twConj[st[u] * N_TWIST + tw3]);
+  // breadth-first search, class by class, to depth BIGD; every state not reached by then is BIGD+1
+  const nb = new Int32Array(nClasses * 18);
+  for (let c = 0; c < nClasses; c++) {
+    const fs = repFs[c], sl = (fs / N_FLIP) | 0, fl = fs - sl * N_FLIP;
+    for (let m = 0; m < 18; m++) nb[c * 18 + m] = fsClass[sliceMove[sl * NM + m] * N_FLIP + flipMove[fl * NM + m]];
+  }
+  const stabF = new Int32Array(nClasses + 1); const stabL = [];
+  for (let c = 0; c < nClasses; c++) { stabF[c] = stabL.length; for (const k of stab[c]) stabL.push(k * N_TWIST); }
+  stabF[nClasses] = stabL.length; const stabA = Int32Array.from(stabL);
+  const B = new Uint8Array(nClasses * N_TWIST).fill(255); big = B;
+  const TC = twConj, TM = twistMove;
+  B[(fsClass[SOLVED_SLICE * N_FLIP] >> 4) * N_TWIST] = 0;
+  const lvl = new Int8Array(nClasses).fill(-1); lvl[fsClass[SOLVED_SLICE * N_FLIP] >> 4] = 0;
+  const NB = new Int32Array(18), SY = new Int32Array(18), C2 = new Int32Array(18);
+  for (let d = 0; d < BIGD; d++) {
+    let cnt = 0; const d1 = d + 1;
+    for (let c = 0; c < nClasses; c++) {
+      if (lvl[c] < d) continue;
+      const base = c * N_TWIST;
+      for (let m = 0; m < 18; m++) { const cs = nb[c * 18 + m]; C2[m] = cs >> 4; NB[m] = (cs >> 4) * N_TWIST; SY[m] = (cs & 15) * N_TWIST; }
+      for (let tw = 0; tw < N_TWIST; tw++) {
+        if (B[base + tw] !== d) continue;
+        const t18 = tw * 18;
+        for (let m = 0; m < 18; m++) {
+          const b2 = NB[m], t3 = TC[SY[m] + TM[t18 + m]];
+          if (B[b2 + t3] !== 255) continue;
+          B[b2 + t3] = d1; cnt++; const c2 = C2[m]; lvl[c2] = d1;
+          for (let u = stabF[c2], e = stabF[c2 + 1]; u < e; u++) { const j = b2 + TC[stabA[u] + t3]; if (B[j] === 255) { B[j] = d1; cnt++; } }
+        }
       }
     }
-    const t = frontier; frontier = next; next = t; fn = nn;
+    if (process.env.SOLVER_VERBOSE) process.stderr.write(`big d${d1}: ${cnt}\n`);
   }
-  for (let j = 0; j < big.length; j++) if (big[j] === 255) big[j] = BIG_DEPTH + 1;
+  for (let j = 0; j < B.length; j++) if (B[j] === 255) B[j] = BIGD + 1;
 }
 function hBig(tw, fl, sl) {
   const cs = fsClass[sl * N_FLIP + fl];
@@ -447,7 +473,7 @@ function check(c0, ms) {
 buildMoves();
 buildPrune();
 buildBig();
-{ const mx = (t) => { let x = 0; for (let i = 0; i < t.length; i++) if (t[i] > x) x = t[i]; return x; }; MAXH = Math.max(mx(pTS), mx(pFS), mx(cpDist), mx(big)) + 1; }
+{ const mx = (t) => { let x = 0; for (let i = 0; i < t.length; i++) if (t[i] > x) x = t[i]; return x; }; MAXH = Math.max(mx(pTS), mx(pFS), mx(cpDist), BIGD + 1) + 1; }
 if (process.env.SOLVER_VERBOSE) process.stderr.write(`MAXH ${MAXH} big table: ${nClasses} classes\n`);
 const ids = readdirSync(IN).filter((d) => /^i\d+$/.test(d)).sort();
 let pool = TOTAL_NODES, left = ids.length; // nodes a cube leaves unused go to the cubes after it
