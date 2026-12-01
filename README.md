@@ -1,0 +1,36 @@
+# rubik-two-phase-js
+
+![license: MIT](https://img.shields.io/badge/license-MIT-blue) ![node 22](https://img.shields.io/badge/node-22-green) ![deps: none](https://img.shields.io/badge/dependencies-none-lightgrey)
+
+A deterministic 3x3x3 Rubik's cube solver in one file of plain JavaScript (`main.ts`, Node 22, no dependencies),
+written for make.fun's "Build the best Rubik's Cube solver, 29 November 2026" bounty.
+
+## What it does
+
+`node main.ts` reads every `/input/<id>/cube.txt` (a 54-letter facelet string, Kociemba's U R F D L B order) and
+writes `/output/<id>/solution.txt`, a move string in the half-turn metric (`U`, `U2`, `U'`, ...), as short as its
+search budget finds. `MAKEFUN_INPUT_DIR` and `MAKEFUN_OUTPUT_DIR` override the two directories.
+
+## How
+
+- **Kociemba's two-phase algorithm**, searched past the first solution: phase-1 depth grows one move at a time and
+  every phase-1 solution is finished with the shortest phase-2 that beats the best answer so far. When phase-1
+  depth reaches the best length less one, the answer is the shortest this search can give.
+- **Six views of each cube**: the cube and its inverse, each seen along all three axes (rotations about the
+  URF-DBL diagonal), searched in turn at each phase-1 depth.
+- **A full phase-1 pruning table** built at start-up: (flip, UD-slice) reduced by the 16 symmetries that keep the
+  U-D axis (64,430 classes) x twist (2,187), exact to depth 8 by breadth-first search (about 1.5 s).
+- **Pruning on the whole solution length**: once a solution is known, every phase-1 node must also fit under it
+  by the other two axes' phase-1 bounds and the corner-permutation distance.
+- **Deterministic**: every search stops on a node count, never the clock, so two runs write the same bytes. The
+  budget (350 M nodes for a set) is shared across the cubes in order, and a cube that finishes early leaves its
+  nodes to the next.
+
+## Local test
+
+```sh
+mkdir -p out && MAKEFUN_INPUT_DIR=<kit>/practice/input MAKEFUN_OUTPUT_DIR=out SOLVER_VERBOSE=1 node main.ts
+node tools/eval.mjs 3 7      # 3 random sets of 10 scrambles, scored as the contest's checker scores them
+```
+
+Licence: MIT (LICENSE). Credits: NOTICE.

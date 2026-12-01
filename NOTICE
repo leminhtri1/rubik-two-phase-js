@@ -1,0 +1,5 @@
+The cube model (the facelet order, the corner and edge numbering and the six face turns as cubie permutations) follows
+cubejs 1.3.2's src/cube.coffee (MIT, "Copyright (c) 2013-2017 Petri Lehtinen <petri@digip.org>",
+"Copyright (c) 2018 Ludovic Fernandez"), as make.fun's rubiks-cube-solver-01 kit restates it, so this solver's
+moves mean what the contest's checker means by them. The search is Herbert Kociemba's two-phase algorithm,
+written here from its published description; no code of cubejs, min2phase or Cube Explorer is copied.
