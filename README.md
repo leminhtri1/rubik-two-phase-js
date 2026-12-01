@@ -1,9 +1,12 @@
 # rubik-two-phase-js
 
+[![make.fun · rubiks-cube-solver-01-run-20261129](https://make.fun/badge/rubiks-cube-solver-01-run-20261129.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261129)
+[![rank](https://make.fun/badge/rubiks-cube-solver-01-run-20261129/leminhtri1/rubik-two-phase-js/rank.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261129)
+[![reward](https://make.fun/badge/rubiks-cube-solver-01-run-20261129/leminhtri1/rubik-two-phase-js/reward.svg)](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129?utm_source=github&utm_medium=readme&utm_campaign=rubiks-cube-solver-01-run-20261129)
 ![license: MIT](https://img.shields.io/badge/license-MIT-blue) ![node 22](https://img.shields.io/badge/node-22-green) ![deps: none](https://img.shields.io/badge/dependencies-none-lightgrey)
 
 A deterministic 3x3x3 Rubik's cube solver in one file of plain JavaScript (`main.ts`, Node 22, no dependencies),
-written for make.fun's "Build the best Rubik's Cube solver, 29 November 2026" bounty.
+written for make.fun's ["Build the best Rubik's Cube solver, 29 November 2026"](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129) bounty.
 
 ## What it does
 
