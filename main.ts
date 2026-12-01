@@ -10,7 +10,7 @@ const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 // Total node budget for the whole set, split across the cubes (work, not time, so both runs match).
 // Optional cap (off by default): once any solution is in hand, search only for ones of at most CAP moves.
 const CAP = Number(process.env.SOLVER_CAP ?? 99);
-const TOTAL_NODES = Number(process.env.SOLVER_NODES ?? 0) || 350_000_000;
+const TOTAL_NODES = Number(process.env.SOLVER_NODES ?? 0) || 250_000_000;
 
 // ---------------------------------------------------------------- cubie model
 // Faces U R F D L B; move m = face*3 + power (0 quarter, 1 half, 2 counter-quarter).

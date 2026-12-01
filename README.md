@@ -23,7 +23,7 @@ search budget finds. `MAKEFUN_INPUT_DIR` and `MAKEFUN_OUTPUT_DIR` override the t
 - **Pruning on the whole solution length**: once a solution is known, every phase-1 node must also fit under it
   by the other two axes' phase-1 bounds and the corner-permutation distance.
 - **Deterministic**: every search stops on a node count, never the clock, so two runs write the same bytes. The
-  budget (350 M nodes for a set) is shared across the cubes in order, and a cube that finishes early leaves its
+  budget (250 M nodes for a set) is shared across the cubes in order, and a cube that finishes early leaves its
   nodes to the next.
 
 ## Local test
